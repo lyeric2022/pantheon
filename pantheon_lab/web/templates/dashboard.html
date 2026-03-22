@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pantheon Lab</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --panel: #161a22;
+      --text: #e8eaed;
+      --muted: #8b919a;
+      --accent: #6c9ef8;
+      --ok: #3dd68c;
+      --warn: #f0c674;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: ui-sans-serif, system-ui, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.5;
+    }
+    header {
+      padding: 1rem 1.25rem; border-bottom: 1px solid #252a35;
+      display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+    }
+    h1 { font-size: 1.1rem; font-weight: 600; margin: 0; }
+    main { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; padding: 1rem; max-width: 1400px; margin: 0 auto; }
+    @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel); border: 1px solid #252a35; border-radius: 10px; padding: 1rem;
+    }
+    label { display: block; font-size: 0.75rem; color: var(--muted); margin-bottom: 0.35rem; }
+    textarea, input {
+      width: 100%; border-radius: 8px; border: 1px solid #2f3542; background: #0c0e12;
+      color: var(--text); padding: 0.6rem 0.75rem; font-size: 0.9rem;
+    }
+    textarea { min-height: 4.5rem; resize: vertical; font-family: inherit; }
+    #personality { min-height: 20rem; font-size: 0.8rem; line-height: 1.4; }
+    #goal { min-height: 10rem; }
+    .row { margin-bottom: 0.75rem; }
+    button {
+      background: var(--accent); color: #0a0c10; border: none; border-radius: 8px;
+      padding: 0.55rem 1rem; font-weight: 600; cursor: pointer; font-size: 0.9rem;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    #status { font-size: 0.85rem; color: var(--muted); }
+    #log {
+      font-family: ui-monospace, monospace; font-size: 0.78rem;
+      white-space: pre-wrap; word-break: break-word; max-height: 70vh; overflow-y: auto;
+      margin: 0;
+    }
+    .ev { border-left: 3px solid #2f3542; padding: 0.5rem 0.65rem; margin-bottom: 0.5rem; background: #12151c; border-radius: 4px; }
+    .ev.start { border-color: var(--accent); }
+    .ev.tool { border-color: var(--ok); }
+    .ev.llm { border-color: #b39dfa; }
+    .ev.final { border-color: var(--warn); }
+    .ev.error { border-color: #f87171; }
+    .ev.done { border-color: var(--muted); opacity: 0.85; }
+    .meta { color: var(--muted); font-size: 0.72rem; margin-bottom: 0.25rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>ERIC LY — Uploaded Intelligence</h1>
+    <span id="status">Idle</span>
+  </header>
+  <main>
+    <section class="card">
+      <div class="row">
+        <label for="personality">Uploaded intelligence profile (hardcoded default; edit per session)</label>
+        <textarea id="personality">___INJECT_PROFILE___</textarea>
+      </div>
+      <div class="row">
+        <label for="goal">Mission (environment + task)</label>
+        <textarea id="goal">___INJECT_GOAL___</textarea>
+      </div>
+      <div class="row">
+        <label for="max_steps">Max steps</label>
+        <input id="max_steps" type="number" value="12" min="1" max="64" />
+      </div>
+      <div class="row">
+        <label for="workspace">Workspace directory (relative)</label>
+        <input id="workspace" type="text" value="workspace" />
+      </div>
+      <button id="runBtn" type="button">Run agent</button>
+      <p style="font-size:0.8rem;color:var(--muted);margin-top:0.75rem;">
+        Server sets a default <code>INBOUND_URL</code> if unset. You still need <code>INGEST_SECRET</code> in repo <code>.env</code> (same as Wrangler secret).
+        Observability streams here in real time.
+      </p>
+    </section>
+    <section class="card">
+      <label>Thoughts &amp; actions</label>
+      <div id="log"></div>
+    </section>
+  </main>
+  <script>
+    const logEl = document.getElementById("log");
+    const statusEl = document.getElementById("status");
+    const runBtn = document.getElementById("runBtn");
+
+    (async function hydrateDefaultsFromServer() {
+      const p = document.getElementById("personality");
+      const g = document.getElementById("goal");
+      if (!p || !g) return;
+      const broken = (v) => !v.trim() || v.includes("___INJECT");
+      if (!broken(p.value) && !broken(g.value)) return;
+      try {
+        const r = await fetch("/api/ui-defaults");
+        if (!r.ok) return;
+        const j = await r.json();
+        if (j.profile) p.value = j.profile;
+        if (j.goal) g.value = j.goal;
+      } catch (_) {}
+    })();
+
+    function logWasNearBottom(el, px) {
+      const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+      return gap <= px;
+    }
+
+    function addEvent(ev) {
+      const stickToBottom = logWasNearBottom(logEl, 120);
+      const div = document.createElement("div");
+      let cls = "ev";
+      if (ev.type === "start") cls += " start";
+      else if (ev.type === "tool_result" || ev.type === "tool_call") cls += " tool";
+      else if (ev.type === "llm_message") cls += " llm";
+      else if (ev.type === "final") cls += " final";
+      else if (ev.type === "error") cls += " error";
+      else if (ev.type === "done" || ev.type === "abort") cls += " done";
+      div.className = cls;
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = ev.type + (ev.step != null ? " · step " + ev.step : "");
+      div.appendChild(meta);
+      const pre = document.createElement("pre");
+      pre.style.margin = "0";
+      pre.style.whiteSpace = "pre-wrap";
+      pre.textContent = JSON.stringify(ev, null, 2);
+      div.appendChild(pre);
+      logEl.appendChild(div);
+      if (stickToBottom) logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    let es = null;
+
+    runBtn.addEventListener("click", async () => {
+      if (es) { es.close(); es = null; }
+      logEl.innerHTML = "";
+      runBtn.disabled = true;
+      statusEl.textContent = "Starting…";
+
+      const body = {
+        goal: document.getElementById("goal").value.trim(),
+        personality: document.getElementById("personality").value.trim(),
+        max_steps: parseInt(document.getElementById("max_steps").value, 10) || 12,
+        workspace: document.getElementById("workspace").value.trim() || "workspace",
+      };
+      const res = await fetch("/api/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        statusEl.textContent = "Failed to start: " + res.status;
+        runBtn.disabled = false;
+        return;
+      }
+      const { run_id } = await res.json();
+      statusEl.textContent = "Run " + run_id.slice(0, 8) + "…";
+
+      es = new EventSource("/api/runs/" + encodeURIComponent(run_id) + "/events");
+      es.onmessage = (e) => {
+        try {
+          const ev = JSON.parse(e.data);
+          addEvent(ev);
+          if (ev.type === "done" || ev.type === "error" || ev.type === "abort") {
+            es.close();
+            es = null;
+            runBtn.disabled = false;
+            statusEl.textContent = ev.type === "done" ? "Finished" : "Stopped";
+          }
+        } catch (_) {}
+      };
+      es.onerror = () => {
+        if (es) es.close();
+        es = null;
+        runBtn.disabled = false;
+        statusEl.textContent = "Stream error";
+      };
+    });
+  </script>
+</body>
+</html>

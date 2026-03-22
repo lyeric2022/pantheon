@@ -1,0 +1,6 @@
+# Deploys to the Worker name below (must match your Cloudflare dashboard Worker if updating in place).
+name = "pantheon-inbound"
+main = "src/index.js"
+compatibility_date = "2025-03-01"
+
+# INGEST_SECRET: set with  wrangler secret put INGEST_SECRET  (never commit the value)
